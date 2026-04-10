@@ -9,6 +9,7 @@ Requires: pip install streamlit requests
 """
 import json
 import os
+import time
 import base64
 import uuid
 import requests
@@ -92,6 +93,34 @@ def show_response(status: int, data: dict):
     else:
         st.success(f"**{status} OK**")
         st.json(data)
+
+
+def poll_job(status_url: str, spinner_text: str = "Running agent pipeline...") -> tuple[int, dict]:
+    """
+    Poll GET {status_url} every 4 seconds until status == done or error.
+    Returns (http_status, result_dict) — same shape as api_post.
+    """
+    with st.spinner(f"{spinner_text} (this takes 1–3 minutes)"):
+        for _ in range(60):   # max 4 min
+            time.sleep(4)
+            s, data = api_post_json_get(status_url)
+            if s != 200:
+                return s, data
+            job_status = data.get("status")
+            if job_status == "done":
+                return 200, data.get("result") or {}
+            if job_status == "error":
+                return 500, {"detail": data.get("error", "Unknown error")}
+    return 504, {"detail": "Timed out waiting for job to complete."}
+
+
+def api_post_json_get(path: str) -> tuple[int, dict]:
+    """GET that returns JSON (for polling status endpoint)."""
+    try:
+        r = requests.get(f"{base_url}{path}", timeout=10)
+        return r.status_code, _safe_json(r)
+    except Exception as e:
+        return 0, {"detail": str(e)}
 
 
 # ---------------------------------------------------------------------------
@@ -283,8 +312,11 @@ with tab_gen:
             },
         }
 
-        with st.spinner("Running agent pipeline... (30–90 seconds)"):
-            status, data = api_post("/offer/generate", body, timeout=300)
+        status, job = api_post("/offer/generate", body, timeout=15)
+        if status == 202:
+            status, data = poll_job(job["status_url"], "Generating offer...")
+        else:
+            data = job
 
         if status == 200:
             st.success("**200 OK** — Offer generated")
@@ -405,11 +437,14 @@ with tab_draft:
             if not accept_name:
                 st.warning("Enter candidate name.")
             else:
-                with st.spinner("Generating Appointment Letter... (30–90 seconds)"):
-                    status, data = api_post(f"/offer/loi/{req_id}/accept", {
-                        "accepted_by": accept_name,
-                        "acceptance_date": str(accept_date),
-                    }, timeout=300)
+                status, job = api_post(f"/offer/loi/{req_id}/accept", {
+                    "accepted_by": accept_name,
+                    "acceptance_date": str(accept_date),
+                }, timeout=15)
+                if status == 202:
+                    status, data = poll_job(job["status_url"], "Generating Appointment Letter...")
+                else:
+                    data = job
                 if status == 200:
                     new_id = data.get("request_id", f"{req_id}-appt")
                     st.success(f"✅ Appointment Letter ready — request_id: `{new_id}`")
