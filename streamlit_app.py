@@ -58,7 +58,7 @@ with st.sidebar:
             st.error(f"❌ Cannot reach server: {e}")
 
     st.divider()
-    st.caption("Tabs → CTC Tools · Generate · Draft · Tenant Setup")
+    st.caption("Tabs → CTC Tools · Generate · Draft (+ E-Sign) · Tenant Setup")
 
 
 # ---------------------------------------------------------------------------
@@ -254,7 +254,7 @@ with tab_gen:
             g_req_id   = st.text_input("Request ID", value="test-001")
             g_doc_type = st.selectbox("Document Type", ["LOI", "APPOINTMENT_LETTER", "CTC_BREAKDOWN"])
             g_ctc      = st.number_input("Annual CTC (₹)", value=1_200_000, step=100_000)
-            g_offer_no = st.text_input("Offer Number (optional)", value="TT/HR/OL/FT/2025-26/000009")
+            g_offer_no = st.text_input("Offer Number (optional)", value="", placeholder="e.g. TT/HR/OL/FT/2025-26/000009 — leave blank to auto-generate")
 
         with col2:
             st.markdown("**Candidate**")
@@ -502,6 +502,7 @@ with tab_draft:
                 show_response(status, data)
 
 
+
 # ============================================================
 # TAB 4 — Tenant Setup
 # ============================================================
@@ -646,10 +647,31 @@ with tab_setup:
 
             st.divider()
 
-            # Confirm button
+            # Save Draft button — always available once any config is extracted
+            if st.session_state.setup_config and not st.session_state.setup_confirmed:
+                if st.button("💾 Save Draft to Frappe", use_container_width=True, key="setup_save_draft_btn"):
+                    with st.spinner("Saving draft..."):
+                        try:
+                            r = requests.post(
+                                f"{base_url}/tenant/setup/{st.session_state.setup_session_id}/save-draft",
+                                timeout=30,
+                            )
+                            ddata = r.json()
+                        except Exception as e:
+                            ddata = {"detail": str(e)}
+                            r = type("R", (), {"status_code": 0})()
+                    if r.status_code == 200:
+                        action = "Updated" if ddata.get("is_update") else "Created"
+                        st.success(f"✅ {action} draft: `{ddata.get('frappe_doc_name')}`")
+                    else:
+                        st.error(f"**{r.status_code}** — {ddata.get('detail', ddata)}")
+
+            st.divider()
+
+            # Confirm button — only when all required fields are done
             if not st.session_state.setup_confirmed:
                 if not st.session_state.setup_missing:
-                    if st.button("💾 Confirm & Save to Frappe", use_container_width=True,
+                    if st.button("✅ Confirm & Activate in Frappe", use_container_width=True,
                                  type="primary", key="setup_confirm_btn"):
                         with st.spinner("Saving to Frappe..."):
                             try:
@@ -663,13 +685,13 @@ with tab_setup:
                                 r = type("R", (), {"status_code": 0})()
 
                         if r.status_code == 200:
-                            st.success(f"✅ Saved! Frappe doc: `{cdata.get('frappe_doc_name')}`")
+                            st.success(f"✅ Activated! Frappe doc: `{cdata.get('frappe_doc_name')}`")
                             st.session_state.setup_confirmed = True
                             st.rerun()
                         else:
                             st.error(f"**{r.status_code}** — {cdata.get('detail', cdata)}")
                 else:
                     st.button(
-                        f"💾 Confirm & Save ({len(st.session_state.setup_missing)} fields missing)",
+                        f"✅ Confirm & Activate ({len(st.session_state.setup_missing)} fields still needed)",
                         use_container_width=True, disabled=True, key="setup_confirm_disabled",
                     )
